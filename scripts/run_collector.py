@@ -113,6 +113,7 @@ def collect_prover_qa(config, model, tokenizer):
 		save_dir=save_dir,
 		system_prompt=system_prompt,
 		prompt_template=prompt_template,
+		reasoning=reasoning,
 		max_new_tokens=max_new_tokens,
 	)
 

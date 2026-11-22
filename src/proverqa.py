@@ -77,8 +77,56 @@ def get_prompt_config(reasoning=False, system_prompt=None, prompt_template=None)
 
 
 def extract_answer(trace):
-    match = re.search(r'"answer"\s*:\s*"([^"]+)"', trace)
-    return match.group(1) if match else None
+    """Extract the option letter from JSON, labeled, or plain final answers."""
+    label_to_letter = {
+        "TRUE": "A",
+        "FALSE": "B",
+        "UNCERTAIN": "C",
+    }
+
+    def normalize(value):
+        value = value.strip()
+        letter_match = re.match(r"^([ABC])(?:\s*[\)\].:-]\s*|$)", value, re.IGNORECASE)
+        if letter_match:
+            return letter_match.group(1).upper()
+        label_match = re.search(r"\b(TRUE|FALSE|UNCERTAIN)\b", value, re.IGNORECASE)
+        if label_match:
+            return label_to_letter[label_match.group(1).upper()]
+        return None
+
+    json_match = re.search(r'"answer"\s*:\s*"([^"]+)"', trace)
+    if json_match:
+        answer = normalize(json_match.group(1))
+        if answer:
+            return answer
+
+    explicit_matches = list(re.finditer(
+        r"\b(?:answer|correct\s+option)\b\s*(?:is\s*)?[:=]?\s*"
+        r"([ABC])(?:\s*[\)\].:-]\s*(True|False|Uncertain)\b)?",
+        trace,
+        re.IGNORECASE,
+    ))
+    if explicit_matches:
+        return explicit_matches[-1].group(1).upper()
+
+    label_matches = list(re.finditer(
+        r"\b(?:answer|correct\s+option)\b\s*(?:is\s*)?[:=]?\s*"
+        r"(True|False|Uncertain)\b",
+        trace,
+        re.IGNORECASE,
+    ))
+    if label_matches:
+        return label_to_letter[label_matches[-1].group(1).upper()]
+
+    option_matches = list(re.finditer(
+        r"(?<![A-Za-z])([ABC])\s*[\)\].:-]\s*(True|False|Uncertain)\b",
+        trace,
+        re.IGNORECASE,
+    ))
+    if option_matches:
+        return option_matches[-1].group(1).upper()
+
+    return None
 
 
 def collect_proverqa(
