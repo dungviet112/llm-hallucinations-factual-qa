@@ -78,15 +78,19 @@ Training classifiers on IG, softmax, attention scores, FC activations, contextua
 python -m scripts.train_classifier --config config/experiment.yaml
 ```
 
-2 experiments of new classifiers on long-text samples (e.g. FAVA-Annotation dataset). 
+3 experiments of new classifiers on long-text samples (e.g. FAVA-Annotation dataset). 
 - 2-layer sequence reducer integrated with single-hidden-layer MLP classifier: the input shape is `[batch, sequence_length, hidden_dimension]` then get reduced gradually to `[batch, hidden_dimension]` with the preserved semantic features.
 - Masked-attention pooling integrated with single-hidden-layer MLP classifier
+- Combined: sequence reducer and masked-attention pooling run in parallel, their `[batch, hidden_dimension]` outputs are concatenated and fed to the single-hidden-layer MLP classifier
  ```sh
 # 2-layer sequence reducer integrated
 python -m scripts.run_long_text --config config/experiment.yaml
 
 # Masked-attention polling integrated
 python -m scripts.run_long_text_attention --config config/experiment.yaml
+
+# Sequence reducer + masked-attention pooling combined
+python -m scripts.run_long_text_combined --config config/experiment.yaml
 ```
 
 ## Results
@@ -178,6 +182,7 @@ python -m scripts.run_inference "Which city is the capital of Germany?" --checkp
 |   ├── run_inference.py               # Config-driven classifier inference
 |   ├── run_long_text.py               # Config-driven long-text classifier training with a sequence reducer integrated
 |   ├── run_long_text_attention.py     # Config-driven variable-length masked-attention training
+|   ├── run_long_text_combined.py      # Config-driven sequence reducer + masked-attention combined training
 |   ├── self_check_gpt.py              # SelfCheckGPT baseline (bert-score & n-gram methods)
 |   └── train_classifier.py            # Config-driven fixed-size classifier training
 ├── src/
@@ -207,6 +212,7 @@ python -m scripts.run_inference "Which city is the capital of Germany?" --checkp
 | `scripts/run_inference.py` | Runs trained classifer inference within the LLM generation process, predict the LLM's output is hallucinated or not |
 | `scripts/run_long_text.py` | Runs sequence reducer integrated with single-hidden-layer MLP classifer inference on long-text samples |
 | `scripts/run_long_text_attention.py` | Runs masked attention pooling integrated with single-hidden-layer MLP classifer inference on long-text samples |
+| `scripts/run_long_text_combined.py` | Runs sequence reducer and masked attention pooling combined (concatenated features) with single-hidden-layer MLP classifer on long-text samples |
 | `scripts/train_classifier.py` | Runs classifier training and evaluation on collected features from pickle path defined in yaml configuration |
 | `scr/proverqa.py` | Generation and collection functions designed for ProverQA |
 | `src/loaders.py` | Contains common functions for loading models and datasets |

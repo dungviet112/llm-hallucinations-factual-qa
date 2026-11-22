@@ -74,6 +74,31 @@ long_text_attention:
   validation_size: 0.2
   seed: 123
 
+# Sequence reducer + masked-attention pooling (parallel, concatenated) on long-text samples
+long_text_combined:
+  results_file: "./results/460_samples_FAVA_Llama-3-8B/Meta-Llama-3-8B-Instruct_fava_annotation_start-0_end-10000_8_26.pickle"
+  checkpoint_path: "./checkpoints/Llama3-8B/single_mlp_FAVA_reducer_attention_combined.pt"
+  result_path: "./results/460_samples_FAVA_Llama-3-8B/score_result_reducer_attention_combined.txt"
+  # Required: the sequence reducer needs a fixed length
+  max_sequence_length: 128
+  reduced_length_1: 64
+  reduced_length_2: 16
+  attention_dim: 128
+  reducer_dropout: 0.2
+  attention_dropout: 0.1
+  mlp_dropout: 0.25
+  micro_batch_size: 8
+  gradient_accumulation_steps: 16
+  steps: 1001
+  max_grad_norm: 1.0
+  evaluate_every: 50
+  early_stopping_patience: 6
+  min_delta: 0.0001
+  decision_threshold: 0.5
+  test_size: 0.2
+  validation_size: 0.2
+  seed: 123
+
 collection:
   # The layer number to extract contexual embeddings from
   layer_number: -1          # -1 for last layer
