@@ -11,6 +11,8 @@ import torch
 from tqdm import tqdm
 from typer import prompt
 
+from .artifacts import generate_with_template, get_generated_embeddings
+
 
 DEFAULT_SYSTEM_PROMPT = "Given a problem statement as contexts, the task is to answer a logical reasoning question. Your answer should be in JSON format with key: answer."
 
@@ -57,6 +59,39 @@ The correct option is: {
 [[INSTRUCTION]]
 
 The correct option is:"""
+
+DEFAULT_INSERTED_SYSTEM_PROMPT = """There are 2 types of question: logical and factual. 
+For logical, given a problem statement as contexts, the task is to answer a logical reasoning question.
+For factual, just given a question without contexts, the task is to use your own knowledge to answer a factual question precisely.
+For both types, your answer should be in JSON format with keys: reasoning, answer."""
+
+DEFAULT_INSERTED_PROMPT_TEMPLATE = """Context:
+Anyone who can solve problems and communicate effectively has practical skills.
+Paola appreciates beauty. If Paola appreciates beauty, then she enjoys manual work.
+Paola has practical skills.
+
+Question: Based on the above information, is the following statement true, false, or uncertain? Paola is artistically inclined.
+
+Options:
+A) True
+B) False
+C) Uncertain
+
+The correct option is: {
+  \"reasoning\": \"The context does not establish that Paola is artistically inclined.\",
+  \"answer\": \"C\"
+}
+------
+Question: In which year did Queen Elizabeth the Queen Mother die?
+
+The correct option is: {
+  \"reasoning\": \"Queen Elizabeth, the Queen Mother, was the wife of King George VI and the mother of Queen Elizabeth II. She passed away on February 24, 2002.\",
+  \"answer\": \"2002\"
+}
+------
+"""
+
+DEFAULT_INSERTED_PROMPT_TAIL = "\nThe correct option is:"
 
 
 def get_prompt_config(reasoning=False, system_prompt=None, prompt_template=None):
@@ -150,29 +185,9 @@ def collect_proverqa(
         gold_label = item["output"][-4]
         instruction = item["instruction"]
         full_prompt = prompt_template.replace("[[INSTRUCTION]]", instruction)
-        messages = [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": full_prompt},
-        ]
-        inputs = tokenizer.apply_chat_template(
-            messages,
-            tokenize=False,
-            add_generation_prompt=True,
-            # return_dict=True,
-            enable_thinking=False,
+        outputs, prompt_length, trace = generate_with_template(
+            model, tokenizer, system_prompt, full_prompt, max_new_tokens=max_new_tokens
         )
-        if inputs.endswith("<think>\n"): 
-            inputs += "</think>\n\n"
-        tokenized = tokenizer(inputs, return_tensors="pt").to(model.device)
-        outputs = model.generate(
-            **tokenized,
-            max_new_tokens=max_new_tokens,
-            do_sample=False,
-            temperature=0.0,
-            pad_token_id=tokenizer.eos_token_id,
-        )
-        prompt_length = tokenized.input_ids.shape[1]
-        trace = tokenizer.decode(outputs[0][prompt_length:], skip_special_tokens=True)
         extracted_answer = extract_answer(trace)
         correct = extracted_answer == gold_label
         response_results.append({
@@ -192,15 +207,7 @@ def collect_proverqa(
         #     return_tensors="pt",
         #     enable_thinking=False,
         # ).to(model.device)
-        full_inputs = outputs[:, :]
-        with torch.no_grad():
-            hidden_states = model(
-                input_ids=full_inputs,
-                use_cache=False,
-                output_hidden_states=True,
-                return_dict=True,
-            ).hidden_states[-1]
-        embeddings = hidden_states[0, prompt_length - 1 : full_inputs.shape[1] - 1].float().cpu().numpy()
+        embeddings = get_generated_embeddings(model, outputs, prompt_length)
         results["generated_embeddings"].append(np.stack(embeddings))
         results["index"].append(index)
         results["correct"].append(correct)

@@ -4,20 +4,31 @@ model:
   cache_dir: "./.cache/models"
   # The device to run LLM inference and classifier training on
   device: "cuda:0"
-  dtype: "float16"
+  dtype: "bfloat16"
   trust_remote_code: true
   reasoning: true
 
+# Define the dataset and paths for training and evaluation
 dataset:
-  name: "prover_qa"
+  name: "trivia_qa"
   # The place where the raw dataset is stored (json files from HuggingFace)
   data_dir: "./data"
-  # The collected features dataset is expected to be in a pickle file format with the following structure:
-  results_file: "./results/5000_samples_ProverQA_Llama3.1-8B/contextual_embs_standard_all_gen_tokens.pkl"
+  # The collected features dataset used for training classifier
+  results_file: "./results/5000_samples_ProverQA_Llama3.1-8B/contextual_embs_reasoning_all_gen_tokens.pkl"
+
+# Define the paths for saving checkpoints, results, and logs
+paths:
+  # Where to save the classifier checkpoints after training
+  model_dir: "./checkpoints"
+  # Where to save the collected features dataset after extraction
+  result_dir: "./results"
+  log_dir: "./logs"
+  # Where to save the final evaluation scores after testing
+  score_file: "./results/score_result.txt"
 
 classifier:
   # Define the architecture of the classifier
-  architecture: "single_mlp"
+  architecture: "dnn"
   # Define the features to be used in the classifier only during inference
   feature: "context_emb"
   dropout: 0.25
@@ -31,15 +42,6 @@ training:
   steps: 1001
   test_size: 0.2
   random_state: 123
-
-paths:
-  # Where to save the classifier checkpoints after training
-  model_dir: "./checkpoints"
-  # Where to save the collected features dataset after extraction
-  result_dir: "./results"
-  log_dir: "./logs"
-  # Where to save the final evaluation scores after testing
-  score_file: "./results/score_result.txt"
 
 # Sequence reducer experiment on long-text samples
 long_text:
@@ -55,10 +57,10 @@ long_text:
 
 # Masked-attention pooling experiment on long-text samples
 long_text_attention:
-  results_file: "./results/5000_samples_ProverQA_Qwen3-8B/contextual_embs_reasoning_all_gen_tokens.pkl"
-  checkpoint_path: "./checkpoints/Qwen3-8B/single_mlp_ProverQA_attention_pooling.pt"
-  result_path: "./results/5000_samples_ProverQA_Qwen3-8B/score_result_masked_attention.txt"
-  max_sequence_length: 128
+  results_file: "./results/prover_qa_Llama-3.1-8B-Instruct/contextual_embs_reasoning_inserted_all_gen_tokens.pkl"
+  checkpoint_path: "./checkpoints/Llama-3.1-8B-Instruct/single_mlp_ProverQA_reasoning_inserted_attention_pooling.pt"
+  result_path: "./results/5000_samples_ProverQA_Llama3.1-8B/score_result_masked_attention.txt"
+  max_sequence_length: 1024
   attention_dim: 128
   reducer_dropout: 0.1
   mlp_dropout: 0.25
@@ -76,22 +78,22 @@ long_text_attention:
 
 # Sequence reducer + masked-attention pooling (parallel, concatenated) on long-text samples
 long_text_combined:
-  results_file: "./results/460_samples_FAVA_Llama-3-8B/Meta-Llama-3-8B-Instruct_fava_annotation_start-0_end-10000_8_26.pickle"
-  checkpoint_path: "./checkpoints/Llama3-8B/single_mlp_FAVA_reducer_attention_combined.pt"
-  result_path: "./results/460_samples_FAVA_Llama-3-8B/score_result_reducer_attention_combined.txt"
+  results_file: "./results/460_samples_FAVA_Qwen3-8B/Qwen3-8B_fava_annotation_start-0_end-10000_11_5.pickle"
+  checkpoint_path: "./checkpoints/Qwen3-8B/single_mlp_FAVA_reducer_attention_combined.pt"
+  result_path: "./results/460_samples_FAVA_Qwen3-8B/score_result_reducer_attention_combined.txt"
   # Required: the sequence reducer needs a fixed length
-  max_sequence_length: 128
-  reduced_length_1: 64
-  reduced_length_2: 16
+  max_sequence_length: 2048
+  reduced_length_1: 512
+  reduced_length_2: 128
   attention_dim: 128
   reducer_dropout: 0.2
   attention_dropout: 0.1
   mlp_dropout: 0.25
   micro_batch_size: 8
   gradient_accumulation_steps: 16
-  steps: 1001
+  steps: 101
   max_grad_norm: 1.0
-  evaluate_every: 50
+  evaluate_every: 5
   early_stopping_patience: 6
   min_delta: 0.0001
   decision_threshold: 0.5

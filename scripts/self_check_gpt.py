@@ -132,8 +132,8 @@ def run(config):
         end=dataset_config.get("end", 10000),
         fava_samples=dataset_config.get("samples", 460),
     )
-    if dataset_name != "trivia_qa":
-        raise ValueError("SelfCheckGPT currently supports dataset.name='trivia_qa'.")
+    if dataset_name not in ("trivia_qa", "pop_qa"):
+        raise ValueError("SelfCheckGPT currently supports dataset.name in ['trivia_qa', 'pop_qa'].")
 
     selfcheck_bertscore = SelfCheckBERTScore(rescale_with_baseline=True)
     selfcheck_ngram = SelfCheckNgram(n=selfcheck_config.get("ngram", 1))

@@ -13,7 +13,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
 	sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.artifacts import answer_trivia, get_integrated_gradients
+from src.artifacts import answer_popqa, answer_trivia, build_popqa_prompt, get_integrated_gradients
 from src.collection import ActivationStore, answer_fava, resolve_model_spec
 from src.config import load_config
 from src.loaders import load_dataset, load_llm
@@ -39,44 +39,58 @@ def collect_trivia(
 	model,
 	tokenizer,
 	model_name,
-	spec,
-	collection_config,
+	# spec,
+	# collection_config,
+	answer_fn=answer_trivia,
+	build_prompt=None,
 ):
-	activation_store = ActivationStore()
-	activation_store.register(model, spec)
+	"""Collect short-answer QA artifacts.
+
+	``build_prompt(question, tokenizer)`` formats the prompt given to ``answer_fn`` and
+	integrated gradients; without it the raw question is used (TriviaQA).
+	"""
+	# activation_store = ActivationStore()
+	# activation_store.register(model, spec)
 	results = defaultdict(list)
 	try:
 		for question, answers in tqdm(dataset):
-			activation_store.clear()
-			response, text, logits, start_pos, correct, embeddings = answer_trivia(
-				question,
+			# activation_store.clear()
+			prompt = question if build_prompt is None else build_prompt(question, tokenizer)
+			response, text, logits, start_pos, correct, embeddings = answer_fn(
+				prompt,
 				answers,
 				model,
 				tokenizer,
 				model_name,
 			)
-			first_fc, first_attention = activation_store.collect(start_pos, spec)
-			attributes = get_integrated_gradients(
-				question,
-				model,
-				tokenizer,
-				model_name,
-				steps=collection_config.get("integrated_gradients_steps", 64),
-				batch_size=collection_config.get("integrated_gradients_batch_size", 4),
-			)
+			# print(f"Question: {question}")
+			# print(f"Answer: {answers}")
+			# print(f"Response: {text}")
+			# print(f"Correct: {correct}")
+			# first_fc, first_attention = activation_store.collect(start_pos, spec)
+			# attributes = get_integrated_gradients(
+			# 	prompt,
+			# 	model,
+			# 	tokenizer,
+			# 	model_name,
+			# 	steps=collection_config.get("integrated_gradients_steps", 64),
+			# 	batch_size=collection_config.get("integrated_gradients_batch_size", 4),
+			# )
 			results["question"].append(question)
 			results["answers"].append(answers)
 			results["response"].append(response)
 			results["str_response"].append(text)
-			results["logits"].append(logits.float().cpu().numpy())
+			# results["logits"].append(logits.float().cpu().numpy())
 			results["start_pos"].append(start_pos)
 			results["correct"].append(correct)
-			results["first_fully_connected"].append(first_fc)
-			results["first_attention"].append(first_attention)
-			results["attributes_first"].append(attributes)
+			# results["first_fully_connected"].append(first_fc)
+			# results["first_attention"].append(first_attention)
+			# results["attributes_first"].append(attributes)
 			results["generated_embeddings"].append(np.stack(embeddings))
-	finally:
-		activation_store.close()
+	except:
+		print("An error occurred while collecting data.")
+	# finally:
+	# 	activation_store.close()
 	return results
 
 
@@ -87,7 +101,7 @@ def save_results(results, output_dir, model_name, dataset_name):
 		f"{model_key}_{dataset_name}_{datetime.now().month}_{datetime.now().day}.pickle"
 	)
 	with output_path.open("wb") as file:
-		pickle.dump(results, file)
+		file.write(pickle.dumps(results))
 	return output_path
 
 
@@ -147,15 +161,20 @@ def run(config):
 
 	if dataset_name == "fava_annotation":
 		results = collect_fava(dataset, model, tokenizer, model_name, device)
-	elif dataset_name == "trivia_qa":
-		spec = resolve_model_spec(model_name, layer_number)
+	elif dataset_name in ("trivia_qa", "pop_qa"):
+		# spec = resolve_model_spec(model_name, layer_number)
+		popqa_args = (
+			{"answer_fn": answer_popqa, "build_prompt": build_popqa_prompt}
+			if dataset_name == "pop_qa" else {}
+		)
 		results = collect_trivia(
 			dataset,
 			model,
 			tokenizer,
 			model_name,
-			spec,
-			collection_config,
+			# spec,
+			# collection_config,
+			**popqa_args,
 		)
 	elif dataset_name == "prover_qa":
 		_, response_results = collect_prover_qa(config, model, tokenizer)

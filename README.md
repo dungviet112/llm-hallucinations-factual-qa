@@ -93,6 +93,56 @@ python -m scripts.run_long_text_attention --config config/experiment.yaml
 python -m scripts.run_long_text_combined --config config/experiment.yaml
 ```
 
+## Inserted-prompt collection and cross-set evaluation
+
+**Idea.** The long-text detector works well in-domain, but it fails on short answers. To transfer it without retraining, each single question is wrapped in a fixed, query-independent **insert**: a few-shot prompt whose examples answer as `{"reasoning": ..., "answer": ...}`. The model has to explain before it answers, so even a short query produces a long-text-like response. The user is shown only the parsed `answer`, while the hidden states of the whole response (reasoning + answer) go to the detector.
+
+The insert and its system prompt are defined in `src/proverqa.py`:
+- `DEFAULT_INSERTED_SYSTEM_PROMPT`: states that there are two question types, logical and factual, and asks for JSON with keys `reasoning` and `answer`.
+- `DEFAULT_INSERTED_PROMPT_TEMPLATE`: one logical (ProverQA) example and one factual (trivia) example.
+- `DEFAULT_INSERTED_PROMPT_TAIL`: the closing cue `The correct option is:`.
+
+Each prompt is the insert, a newline, the query, then the tail. The same insert is used for every dataset:
+
+| Dataset | Query | Correct if | Default `max_new_tokens` |
+|---|---|---|---|
+| `prover_qa` | the ProverQA instruction (context, question, options) | parsed option letter equals the gold letter | 1024 |
+| `trivia_qa` | `Question: <question>` (first 10k of the shuffled no-context train split) | a gold alias is a case-insensitive substring of the parsed `answer` | 512 |
+
+### Collect hidden states with the insert
+```sh
+python -m scripts.run_inserted_collector                                   # dataset.name from the config
+python -m scripts.run_inserted_collector --dataset prover_qa
+```
+Options: `--config`, `--dataset {prover_qa,trivia_qa}` (overrides the config), `--start`/`--end` (question range, end exclusive), `--max-new-tokens`.
+
+Outputs go to `<paths.result_dir>/<dataset>_<model>/`:
+- `logical_result_inserted.json` (ProverQA) or `factual_result_inserted.json` (TriviaQA): one record per question, with `index`, `query`, `model_trace`, `pred_label`, `gold_label` and `correct_prediction`.
+- `contextual_embs_inserted_all_gen_tokens.pkl`: the same format as the other collectors. `generated_embeddings` holds last-layer hidden states, one per generated token, with shape `[gen_len, hidden_dim]`; `index` is the question id; `correct` is the label. Only questions whose answer could be parsed are included.
+
+Partial runs add their range to the file names (e.g. `_0-200`), so they never overwrite a full run.
+
+### Evaluate a trained classifier on another set
+`scripts/run_inserted_evaluation.py` loads a masked-attention checkpoint (from `run_long_text_attention`) and scores it on any collector pickle without retraining. For example, the detector trained on ProverQA long-text responses, tested on the inserted responses:
+```sh
+python -m scripts.run_inserted_evaluation \
+    --checkpoint checkpoints/Llama-3.1-8B-Instruct/single_mlp_ProverQA_reasoning_attention_pooling.pt \
+    --source-results results/5000_samples_ProverQA_Llama3.1-8B/contextual_embs_reasoning_all_gen_tokens.pkl \
+    --target-results results/5000_samples_ProverQA_Llama3.1-8B/contextual_embs_inserted_all_gen_tokens.pkl
+```
+- `--target-results` (required): the pickle to evaluate on.
+- `--source-results` (optional): the pickle the checkpoint was trained on. The checkpoint's `train/val/test_indices` are positions in this pickle. With it, the script:
+  - checks that the checkpoint's splits match the pickle's size, and stops otherwise;
+  - re-scores the source test split as the in-domain reference;
+  - also scores the target on only the **held-out** questions, the ones in the checkpoint's test split. Use this when source and target come from the same dataset, otherwise the target numbers include questions the detector was trained on.
+- `--max-seq-len` and `--threshold` default to the checkpoint's training values. Other options: `--batch-size`, `--device`, `--output-dir`.
+
+Outputs, next to the target pickle by default:
+- `cross_eval_<checkpoint>__<target>.txt`: metrics per subset (AUROC, AP, accuracy, F1, TPR@5%FPR).
+- `cross_eval_<checkpoint>__<target>.csv`: per-sample scores (`qid`, `correct`, `score_correct`, `pred_correct`, `n_tokens`, `heldout`).
+
+Only masked-attention checkpoints are supported. Combined reducer + attention checkpoints define their model inside their training script.
+
 ## Results
 
 Overall, both AUROC score and Accuracy on classifier with Contextual Embeddings got better performance compared to other artifacts in the settting of short-text answer. However, in the context of long-text response, the improvement was only slight, sometime even lower than other features because the hallucination signal was distributed across the whole sentence instead of one spot in the short text case.
@@ -138,6 +188,17 @@ Overall, both AUROC score and Accuracy on classifier with Contextual Embeddings 
 |  | Single MLP | Contextual Embeddings | 0.76 | 0.69 |
 |  | 2-layer MLP + Residual | Contextual Embeddings | **0.80** | **0.72** |
 
+### Cross-set transfer: long-text detector on inserted-prompt responses (ProverQA, Llama-3.1-8B-Instruct)
+Masked-attention pooling + single MLP, trained on ProverQA long-text (reasoning) responses (`single_mlp_ProverQA_reasoning_attention_pooling.pt`, first 1024 tokens, threshold 0.5), evaluated without retraining.
+
+| Evaluation set | n | AUROC | AP | Accuracy | TPR@5%FPR |
+|---|---|---|---|---|---|
+| Long-text test split (in-domain) | 999 | **0.88** | 0.91 | 0.80 | 0.50 |
+| Inserted prompt, all questions | 4920 | 0.77 | 0.87 | 0.74 | 0.30 |
+| Inserted prompt, held-out questions | 984 | 0.78 | 0.88 | 0.74 | 0.31 |
+
+The detector partly transfers to the inserted-prompt responses: AUROC drops from 0.88 to about 0.77. The held-out and all-question numbers are almost the same, so overlap with the training questions barely affects the result.
+
 
 <!-- **Note**: The best performances are belonging to activations and attentions at last layer. -->
 <!-- ## Plots
@@ -180,6 +241,8 @@ python -m scripts.run_inference "Which city is the capital of Germany?" --checkp
 ├── scripts/
 |   ├── run_collector.py               # Config-driven LLM's artifacts collector
 |   ├── run_inference.py               # Config-driven classifier inference
+|   ├── run_inserted_collector.py      # Inserted-prompt hidden-state collection (ProverQA, TriviaQA)
+|   ├── run_inserted_evaluation.py     # Evaluate a trained masked-attention classifier on another set
 |   ├── run_long_text.py               # Config-driven long-text classifier training with a sequence reducer integrated
 |   ├── run_long_text_attention.py     # Config-driven variable-length masked-attention training
 |   ├── run_long_text_combined.py      # Config-driven sequence reducer + masked-attention combined training
@@ -193,6 +256,7 @@ python -m scripts.run_inference "Which city is the capital of Germany?" --checkp
 |   ├── config.py                      # YAML loading and output-directory helpers
 |   ├── datasets.py                    # Hidden-state Dataset and padded DataLoaders
 |   ├── inference.py                   # Shared hallucination inference functions 
+|   ├── inserted.py                    # Inserted-prompt building, per-dataset scoring, and collection loop
 |   ├── loaders.py                     # LLM, tokenizer, dataset, and checkpoint loading
 |   ├── proverqa.py                    # ProverQA generation and embedding collection   
 |   └── training.py                    # Training, pooling, and evaluation metrics
@@ -214,7 +278,10 @@ python -m scripts.run_inference "Which city is the capital of Germany?" --checkp
 | `scripts/run_long_text_attention.py` | Runs masked attention pooling integrated with single-hidden-layer MLP classifer inference on long-text samples |
 | `scripts/run_long_text_combined.py` | Runs sequence reducer and masked attention pooling combined (concatenated features) with single-hidden-layer MLP classifer on long-text samples |
 | `scripts/train_classifier.py` | Runs classifier training and evaluation on collected features from pickle path defined in yaml configuration |
-| `scr/proverqa.py` | Generation and collection functions designed for ProverQA |
+| `scripts/run_inserted_collector.py` | Wraps single ProverQA / TriviaQA questions in the inserted prompt, generates answers and saves their hidden states as a pickle |
+| `scripts/run_inserted_evaluation.py` | Scores a trained masked-attention classifier on another hidden-state set (e.g. long-text detector on inserted responses), with held-out subset and in-domain reference |
+| `src/proverqa.py` | Generation and collection functions designed for ProverQA, plus the prompt templates (including the inserted prompt) |
+| `src/inserted.py` | Dataset-agnostic inserted-prompt collection with ProverQA and TriviaQA adapters |
 | `src/loaders.py` | Contains common functions for loading models and datasets |
 | `src/classifier.py` | Defines classifier architectures used for hallucination detection |
 | `src/training.py` | Modules for training classifiers on collected artifacts and evaluation with AUROC / accuracy / F1 |

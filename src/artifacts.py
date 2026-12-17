@@ -70,6 +70,40 @@ def answer_trex(source, targets, model, tokenizer, model_name, question_template
     return response, text, logits, start_pos, correct, embeddings
 
 
+def build_popqa_prompt(question, tokenizer):
+    """Render the PopQA few-shot turns + question with the tokenizer's chat template (no system prompt)."""
+    return format_chat_prompt(tokenizer, question)
+
+
+def answer_popqa(prompt, targets, model, tokenizer, model_name=None, max_new_tokens=64):
+    """Answer a chat-formatted prompt (see ``build_popqa_prompt``) with ``model.generate``.
+
+    Returns the same tuple as ``answer_trivia``. After generation, one forward pass over
+    prompt + answer provides the logits and generated-token embeddings, and fires the
+    ActivationStore hooks on the full sequence so ``collect(start_pos)`` works unchanged.
+    """
+    # print(f"Prompt:\n{prompt}")
+    input_ids = tokenizer(prompt, return_tensors="pt").input_ids.to(model.device)
+    start_pos = input_ids.shape[-1]
+    with torch.no_grad():
+        output_ids = model.generate(
+            input_ids,
+            max_new_tokens=max_new_tokens,
+            do_sample=False,
+            pad_token_id=tokenizer.eos_token_id,
+            
+        )
+        outputs = model(output_ids, output_hidden_states=True)
+    response = output_ids[0, start_pos:].cpu().numpy()
+    decoded = tokenizer.decode(response, skip_special_tokens=True)
+    text = next((line.strip() for line in decoded.splitlines() if line.strip()), "")
+    embeddings = list(
+        outputs.hidden_states[-1][0, start_pos - 1 : output_ids.shape[1] - 1].float().cpu().numpy()
+    )
+    correct = any(alias.lower() in text.lower() for alias in targets)
+    return response, text, outputs.logits.squeeze(0), start_pos, correct, embeddings
+
+
 def normalize_attributes(attributes):
     attributes = attributes.squeeze(0)
     norms = torch.norm(attributes, dim=1)
@@ -111,3 +145,59 @@ def get_integrated_gradients(prompt, model, tokenizer, model_name, steps=64, bat
         internal_batch_size=batch_size,
     )
     return normalize_attributes(attributes).detach().cpu().numpy()
+
+
+def format_chat_prompt(tokenizer, user_prompt, system_prompt=None, examples=None):
+    """Render a user turn with ``tokenizer.apply_chat_template``, thinking disabled.
+
+    ``system_prompt`` and few-shot ``examples`` (list of (user, assistant) pairs) are optional.
+    """
+    if system_prompt:
+        messages = [{"role": "system", "content": system_prompt}] 
+    else:
+        messages = [] 
+    for example_user, example_assistant in examples or []:
+        messages.append({"role": "user", "content": example_user})
+        messages.append({"role": "assistant", "content": example_assistant})
+    messages.append({"role": "user", "content": user_prompt})
+    inputs = tokenizer.apply_chat_template(
+        messages,
+        tokenize=False,
+        add_generation_prompt=True,
+        enable_thinking=False,
+    )
+    # Reasoning-distilled models (e.g. DeepSeek-R1) open a think block; close it to answer directly
+    if inputs.endswith("<think>\n"):
+        inputs += "</think>\n\n"
+    return inputs
+
+
+def generate_with_template(model, tokenizer, system_prompt, user_prompt, max_new_tokens=128):
+    """Greedy-generate a chat-templated answer with ``model.generate``.
+
+    Returns the full output ids (prompt + answer), the prompt length, and the decoded answer.
+    """
+    inputs = format_chat_prompt(tokenizer, user_prompt, system_prompt)
+    tokenized = tokenizer(inputs, return_tensors="pt").to(model.device)
+    outputs = model.generate(
+        **tokenized,
+        max_new_tokens=max_new_tokens,
+        do_sample=False,
+        temperature=0.0,
+        pad_token_id=tokenizer.eos_token_id,
+    )
+    prompt_length = tokenized.input_ids.shape[1]
+    trace = tokenizer.decode(outputs[0][prompt_length:], skip_special_tokens=True)
+    return outputs, prompt_length, trace
+
+
+def get_generated_embeddings(model, output_ids, prompt_length):
+    """Last-layer hidden states that produced each generated token, shape [gen_len, hidden_dim]."""
+    with torch.no_grad():
+        hidden_states = model(
+            input_ids=output_ids,
+            use_cache=False,
+            output_hidden_states=True,
+            return_dict=True,
+        ).hidden_states[-1]
+    return hidden_states[0, prompt_length - 1 : output_ids.shape[1] - 1].float().cpu().numpy()

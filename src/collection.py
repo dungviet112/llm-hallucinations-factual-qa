@@ -89,7 +89,7 @@ class ActivationStore:
                 ))
 
     def _values_for_layers(self, values, pattern, token_pos, layer_start, layer_end):
-        match = re.match(r"(.*?)(?:\[0-9\]+|\d+)(.*)", pattern)
+        match = re.match(r"(.*?)(?:\[0-9\]\+|\d+)(.*)", pattern)
         if match is None:
             raise ValueError(f"Cannot determine layer pattern: {pattern}")
         prefix, suffix = match.groups()

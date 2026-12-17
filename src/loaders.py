@@ -8,12 +8,13 @@ from pathlib import Path
 from tqdm import tqdm
 
 from datasets import load_dataset as hf_load_dataset
-from transformers import AutoTokenizer, AutoModelForCausalLM
+from transformers import AutoTokenizer, AutoModelForCausalLM, set_seed
 from bs4 import BeautifulSoup
 
 from .classifier import SingleMLP_Classifier
 from .config import load_config
 
+set_seed(42)
 
 def load_hidden_states(path):
     with open(path, "rb") as infile:
@@ -134,12 +135,20 @@ def load_dataset(name, data_dir, start=0, end=10000, fava_samples=460):
         # only take first 10k over 174k samples
         dataset = full_dataset[start:end]
 
+    elif name == "pop_qa":
+        pop_qa = hf_load_dataset("akariasai/PopQA", cache_dir=str(data_dir))
+        full_dataset = [
+            (obs['question'], json.loads(obs['possible_answers']))
+            for obs in tqdm(pop_qa['test'].shuffle(seed=42))
+        ]
+        dataset = full_dataset[start:end]
+
     elif name == "prover_qa":
         with open(data_dir/"provergen-5000.json", "r") as f:
             dataset = json.load(f)
 
     else:
-        raise ValueError(f"Unknown dataset {name}. Currently, dataset must be one of ['fava_annotation', 'trivia_qa', 'prover_qa']")
+        raise ValueError(f"Unknown dataset {name}. Currently, dataset must be one of ['fava_annotation', 'trivia_qa', 'pop_qa', 'prover_qa']")
     return dataset
 
 
